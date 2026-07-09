@@ -1,0 +1,18 @@
+from pathlib import Path
+
+from decouple import config as env_config
+
+BASE_DIR = Path(__file__).parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+
+CHROMA_DIR = str(DATA_DIR / "chroma_db")
+CHUNK_SIZE = 512
+CHUNK_OVERLAP = 50
+TOP_K = 4
+
+LLM_API_KEY = env_config("LLM_API_KEY", default="")
+LLM_BASE_URL = env_config("LLM_BASE_URL", default="https://api.deepseek.com/v1")
+LLM_MODEL = env_config("LLM_MODEL", default="deepseek-chat")
+
+EMBEDDING_MODEL = "BAAI/bge-small-zh-v1.5"

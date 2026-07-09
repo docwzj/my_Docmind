@@ -1,0 +1,13 @@
+.env
+data/
+__pycache__/
+*.pyc
+*.pyo
+eval/
+venv/
+.venv/
+.idea/
+.vscode/
+*.egg-info/
+dist/
+build/
