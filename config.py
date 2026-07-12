@@ -23,3 +23,8 @@ EMBEDDING_MODEL = "BAAI/bge-small-zh-v1.5"
 MILVUS_MODE = "standalone"
 MILVUS_URI = "http://localhost:19530"
 MILVUS_TOKEN = ""
+
+SELF_RAG_MODE = "scoring"
+SELF_RAG_MIN_SCORE = 3
+SELF_RAG_ENABLE_BM25 = True
+SELF_RAG_BM25_TOP_K = 8
