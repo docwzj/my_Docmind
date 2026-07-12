@@ -5,3 +5,4 @@ pypdf>=5.0.0
 gradio>=5.0.0
 openai>=1.50.0
 python-decouple>=3.8
+pymilvus>=2.5.0
