@@ -54,17 +54,35 @@ def get_embedding_fn() -> LocalEmbedding:
     return _embedding_fn
 
 
+def _build_metadata(chunk: dict, source_name: str, chunk_index: int) -> dict:
+    return {
+        "source": source_name,
+        "chunk_index": chunk_index,
+        "page": chunk.get("page", 0),
+        "section": chunk.get("section", ""),
+    }
+
+
+def _build_result(text: str, metadata: dict) -> dict:
+    return {
+        "text": text,
+        "page": metadata.get("page", 0),
+        "section": metadata.get("section", ""),
+        "source": metadata.get("source", ""),
+    }
+
+
 class BaseBackend(ABC):
     @abstractmethod
-    def add_chunks(self, chunks: list[str], source_name: str):
+    def add_chunks(self, chunks: list, source_name: str):
         ...
 
     @abstractmethod
-    def search(self, query: str, top_k: int) -> list[str]:
+    def search(self, query: str, top_k: int) -> list:
         ...
 
     @abstractmethod
-    def list_sources(self) -> list[str]:
+    def list_sources(self) -> list:
         ...
 
     @abstractmethod
@@ -82,19 +100,23 @@ class ChromaBackend(BaseBackend):
             embedding_function=get_embedding_fn(),
         )
 
-    def add_chunks(self, chunks: list[str], source_name: str):
+    def add_chunks(self, chunks: list, source_name: str):
+        texts = [c["text"] for c in chunks]
+
         existing = self._collection.get(where={"source": source_name})
         if existing["ids"]:
             self._collection.delete(ids=existing["ids"])
             print(f"已删除 {source_name} 的旧数据 {len(existing['ids'])} 条")
 
         ids = [f"{source_name}_{i}" for i in range(len(chunks))]
-        metadatas = [{"source": source_name, "chunk_index": i} for i in range(len(chunks))]
+        metadatas = [
+            _build_metadata(c, source_name, i) for i, c in enumerate(chunks)
+        ]
 
-        self._collection.add(documents=chunks, ids=ids, metadatas=metadatas)
+        self._collection.add(documents=texts, ids=ids, metadatas=metadatas)
         print(f"已入库 {len(chunks)} 个文本块 -> 来源: {source_name}")
 
-    def search(self, query: str, top_k: int = TOP_K) -> list[str]:
+    def search(self, query: str, top_k: int = TOP_K) -> list:
         count = self._collection.count()
         if count == 0:
             print("知识库为空，请先上传文档")
@@ -105,9 +127,17 @@ class ChromaBackend(BaseBackend):
             n_results=min(top_k, count),
         )
         doc_lists = results.get("documents", [[]])
-        return doc_lists[0] if doc_lists else []
+        meta_lists = results.get("metadatas", [[]])
 
-    def list_sources(self) -> list[str]:
+        if not doc_lists[0]:
+            return []
+
+        return [
+            _build_result(doc, meta)
+            for doc, meta in zip(doc_lists[0], meta_lists[0])
+        ]
+
+    def list_sources(self) -> list:
         data = self._collection.get()
         sources = set()
         for meta in data.get("metadatas", []):
@@ -140,7 +170,12 @@ class MilvusBackend(BaseBackend):
 
     def _ensure_collection(self):
         if self._client.has_collection(COLLECTION_NAME):
-            return
+            desc = self._client.describe_collection(COLLECTION_NAME)
+            field_names = {f["name"] for f in desc.get("fields", [])}
+            if "page" in field_names and "section" in field_names:
+                return
+            print("检测到旧版 schema，正在重建集合...")
+            self._client.drop_collection(COLLECTION_NAME)
 
         embed_fn = get_embedding_fn()
         dim = len(embed_fn(["test"])[0])
@@ -167,6 +202,12 @@ class MilvusBackend(BaseBackend):
         schema.add_field(
             field_name="chunk_index", datatype=DataType.INT64,
         )
+        schema.add_field(
+            field_name="page", datatype=DataType.INT64,
+        )
+        schema.add_field(
+            field_name="section", datatype=DataType.VARCHAR, max_length=256,
+        )
 
         self._client.create_collection(
             collection_name=COLLECTION_NAME,
@@ -185,26 +226,32 @@ class MilvusBackend(BaseBackend):
             self._client.create_index(COLLECTION_NAME, index_params, timeout=30)
             self._client.load_collection(COLLECTION_NAME)
 
-        print(f"已创建 Milvus 集合: {COLLECTION_NAME} (维度={dim}, 模式={MILVUS_MODE})")
+        print(
+            f"已创建 Milvus 集合: {COLLECTION_NAME} "
+            f"(维度={dim}, 模式={MILVUS_MODE})"
+        )
 
-    def add_chunks(self, chunks: list[str], source_name: str):
+    def add_chunks(self, chunks: list, source_name: str):
         self._ensure_collection()
         self._client.delete(
             collection_name=COLLECTION_NAME,
             filter=f'source == "{source_name}"',
         )
 
+        texts = [c["text"] for c in chunks]
         embed_fn = get_embedding_fn()
-        vectors = embed_fn(chunks)
+        vectors = embed_fn(texts)
 
         data = []
         for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
             data.append({
                 "id": f"{source_name}_{i}",
                 "vector": vec,
-                "text": chunk,
+                "text": chunk["text"],
                 "source": source_name,
                 "chunk_index": i,
+                "page": chunk.get("page", 0),
+                "section": chunk.get("section", ""),
             })
 
         self._client.insert(collection_name=COLLECTION_NAME, data=data)
@@ -212,7 +259,7 @@ class MilvusBackend(BaseBackend):
             self._client.flush(COLLECTION_NAME)
         print(f"已入库 {len(chunks)} 个文本块 -> 来源: {source_name}")
 
-    def search(self, query: str, top_k: int = TOP_K) -> list[str]:
+    def search(self, query: str, top_k: int = TOP_K) -> list:
         self._ensure_collection()
         stats = self._client.get_collection_stats(COLLECTION_NAME)
         if stats["row_count"] == 0:
@@ -226,14 +273,22 @@ class MilvusBackend(BaseBackend):
             collection_name=COLLECTION_NAME,
             data=[query_vec],
             limit=min(top_k, stats["row_count"]),
-            output_fields=["text"],
+            output_fields=["text", "source", "page", "section"],
         )
         if not results or not results[0]:
             return []
 
-        return [hit["entity"]["text"] for hit in results[0]]
+        return [
+            {
+                "text": hit["entity"].get("text", ""),
+                "page": hit["entity"].get("page", 0),
+                "section": hit["entity"].get("section", ""),
+                "source": hit["entity"].get("source", ""),
+            }
+            for hit in results[0]
+        ]
 
-    def list_sources(self) -> list[str]:
+    def list_sources(self) -> list:
         self._ensure_collection()
         stats = self._client.get_collection_stats(COLLECTION_NAME)
         if stats["row_count"] == 0:
@@ -271,15 +326,15 @@ def get_backend() -> BaseBackend:
     return _backend
 
 
-def add_chunks(chunks: list[str], source_name: str):
+def add_chunks(chunks: list, source_name: str):
     get_backend().add_chunks(chunks, source_name)
 
 
-def search(query: str, top_k: int = TOP_K) -> list[str]:
+def search(query: str, top_k: int = TOP_K) -> list:
     return get_backend().search(query, top_k)
 
 
-def list_sources() -> list[str]:
+def list_sources() -> list:
     return get_backend().list_sources()
 
 

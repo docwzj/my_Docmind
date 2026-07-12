@@ -17,6 +17,33 @@ SYSTEM_PROMPT = """你是一个专业的文档问答助手。请严格根据下�
 {context}"""
 
 
+def _format_context(contexts: list) -> str:
+    parts = []
+    for i, ctx in enumerate(contexts):
+        if isinstance(ctx, dict):
+            text = ctx.get("text", "")
+            page = ctx.get("page", 0)
+            section = ctx.get("section", "")
+            source = ctx.get("source", "")
+
+            meta_parts = []
+            if source:
+                meta_parts.append(source)
+            if page:
+                meta_parts.append(f"第{page}页")
+            if section:
+                meta_parts.append(section)
+            meta_str = " · ".join(meta_parts) if meta_parts else ""
+
+            if meta_str:
+                parts.append(f"[片段 {i + 1}] ({meta_str})\n{text}")
+            else:
+                parts.append(f"[片段 {i + 1}]\n{text}")
+        else:
+            parts.append(f"[片段 {i + 1}]\n{ctx}")
+    return "\n\n---\n\n".join(parts)
+
+
 def generate_answer(
     query: str,
     contexts: list,
@@ -26,9 +53,7 @@ def generate_answer(
         yield "知识库中没有找到相关内容。请先上传文档或尝试换一种问法。"
         return
 
-    context_text = "\n\n---\n\n".join(
-        f"[片段 {i + 1}]\n{ctx}" for i, ctx in enumerate(contexts)
-    )
+    context_text = _format_context(contexts)
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(context=context_text)},
