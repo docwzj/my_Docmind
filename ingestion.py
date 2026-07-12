@@ -6,6 +6,22 @@ import pypdf
 from config import CHUNK_SIZE, CHUNK_OVERLAP
 
 
+_encoding = None
+
+
+def _get_encoding():
+    global _encoding
+    if _encoding is None:
+        import tiktoken
+
+        _encoding = tiktoken.get_encoding("cl100k_base")
+    return _encoding
+
+
+def _token_count(text: str) -> int:
+    return len(_get_encoding().encode(text))
+
+
 _ocr_reader = None
 
 
@@ -151,40 +167,64 @@ def load_file(file_path: str) -> list[dict]:
 def _simple_split(
     text: str, chunk_size: int, chunk_overlap: int
 ) -> list[str]:
-    separators = ["\n\n", "\n", "。", ".", "！", "？", "，", ",", " ", ""]
+    separators = [
+        "\n## ", "\n### ", "\n#### ",
+        "\n\n", "\n", "。", ".", "！", "？", "；", ";", "，", ",", " ", "",
+    ]
 
-    if len(text) <= chunk_size:
+    if _token_count(text) <= chunk_size:
         return [text] if text.strip() else []
 
     def _split_once(t: str) -> list[str]:
         for sep in separators:
             result = t.split(sep)
             if len(result) > 1:
-                return result
-        return [t[i:i + chunk_size] for i in range(0, len(t), chunk_size)]
+                parts = []
+                for j, p in enumerate(result):
+                    if j > 0:
+                        parts.append(sep + p)
+                    else:
+                        parts.append(p)
+                return [x for x in parts if x]
+        pieces = []
+        pos = 0
+        while pos < len(t):
+            end = min(pos + chunk_size * 2, len(t))
+            candidate = t[pos:end]
+            tokens = _get_encoding().encode(candidate)
+            if len(tokens) > chunk_size:
+                cut = _get_encoding().decode(tokens[:chunk_size])
+                pieces.append(cut)
+                pos += len(cut)
+            else:
+                pieces.append(candidate)
+                pos = end
+        return pieces
 
     results: list[str] = []
     remaining = [text]
     while remaining:
         piece = remaining.pop(0)
-        if len(piece) <= chunk_size:
+        if _token_count(piece) <= chunk_size:
             if piece.strip():
                 results.append(piece)
         else:
             sub = _split_once(piece)
             remaining = sub + remaining
 
-    # add overlap
-    if chunk_overlap > 0 and len(results) > 1:
-        overlapped = []
-        for i, r in enumerate(results):
-            if i > 0:
-                prev_end = results[i - 1][-chunk_overlap:]
-                r = prev_end + r
-            overlapped.append(r)
-        return overlapped
+    if chunk_overlap <= 0 or len(results) <= 1:
+        return results
 
-    return results
+    overlapped = []
+    enc = _get_encoding()
+    for i, r in enumerate(results):
+        if i > 0:
+            prev_tokens = enc.encode(results[i - 1])
+            overlap_tokens = prev_tokens[-chunk_overlap:]
+            overlap_text = enc.decode(overlap_tokens)
+            r = overlap_text + r
+        overlapped.append(r)
+    return overlapped
 
 
 def split_text(
@@ -214,7 +254,11 @@ def ingest_file(file_path: str) -> list[dict]:
     blocks = load_file(file_path)
     chunks = split_text(blocks)
     total_text = sum(len(c["text"]) for c in chunks)
-    print(f"已加载文件: {file_path}, 文本总长度: {total_text}, 分块数: {len(chunks)}")
+    total_tokens = sum(_token_count(c["text"]) for c in chunks)
+    print(
+        f"已加载文件: {file_path}, "
+        f"字符数: {total_text}, token数: {total_tokens}, 分块数: {len(chunks)}"
+    )
     return chunks
 
 

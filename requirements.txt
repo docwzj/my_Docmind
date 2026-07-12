@@ -7,3 +7,4 @@ python-decouple>=3.8
 pymilvus>=2.5.0
 pypdfium2>=4.30.0
 easyocr>=1.7.0
+tiktoken>=0.7.0
