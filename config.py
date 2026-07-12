@@ -19,3 +19,7 @@ LLM_BASE_URL = env_config("LLM_BASE_URL", default="https://api.deepseek.com/v1")
 LLM_MODEL = env_config("LLM_MODEL", default="deepseek-chat")
 
 EMBEDDING_MODEL = "BAAI/bge-small-zh-v1.5"
+
+MILVUS_MODE = "standalone"
+MILVUS_URI = "http://localhost:19530"
+MILVUS_TOKEN = ""

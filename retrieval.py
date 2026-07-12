@@ -11,6 +11,9 @@ from config import (
     CHROMA_DIR,
     EMBEDDING_MODEL,
     MILVUS_DB_PATH,
+    MILVUS_MODE,
+    MILVUS_TOKEN,
+    MILVUS_URI,
     TOP_K,
     VECTOR_DB,
 )
@@ -129,7 +132,10 @@ class MilvusBackend(BaseBackend):
                 "请安装 pymilvus: pip install pymilvus>=2.5.0"
             )
 
-        self._client = MilvusClient(MILVUS_DB_PATH)
+        if MILVUS_MODE == "lite":
+            self._client = MilvusClient(MILVUS_DB_PATH)
+        else:
+            self._client = MilvusClient(uri=MILVUS_URI, token=MILVUS_TOKEN)
         self._ensure_collection()
 
     def _ensure_collection(self):
@@ -167,7 +173,19 @@ class MilvusBackend(BaseBackend):
             schema=schema,
             metric_type="COSINE",
         )
-        print(f"已创建 Milvus 集合: {COLLECTION_NAME} (维度={dim})")
+
+        if MILVUS_MODE == "standalone":
+            index_params = self._client.prepare_index_params()
+            index_params.add_index(
+                field_name="vector",
+                index_type="IVF_FLAT",
+                metric_type="COSINE",
+                params={"nlist": 128},
+            )
+            self._client.create_index(COLLECTION_NAME, index_params, timeout=30)
+            self._client.load_collection(COLLECTION_NAME)
+
+        print(f"已创建 Milvus 集合: {COLLECTION_NAME} (维度={dim}, 模式={MILVUS_MODE})")
 
     def add_chunks(self, chunks: list[str], source_name: str):
         self._ensure_collection()
@@ -190,6 +208,8 @@ class MilvusBackend(BaseBackend):
             })
 
         self._client.insert(collection_name=COLLECTION_NAME, data=data)
+        if MILVUS_MODE == "standalone":
+            self._client.flush(COLLECTION_NAME)
         print(f"已入库 {len(chunks)} 个文本块 -> 来源: {source_name}")
 
     def search(self, query: str, top_k: int = TOP_K) -> list[str]:
