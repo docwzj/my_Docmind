@@ -3,8 +3,9 @@ import os
 import gradio as gr
 
 from ingestion import ingest_file, list_files_in_dir
-from retrieval import add_chunks, search, list_sources, clear_all
+from retrieval import add_chunks, list_sources, clear_all
 from generation import generate_answer
+from self_rag import smart_search
 
 
 def ingest_and_index(files):
@@ -68,7 +69,7 @@ def ingest_directory(dir_path):
 
 
 def chat_fn(message, history):
-    contexts = search(message)
+    contexts = smart_search(message)
     full_response = ""
     for token in generate_answer(message, contexts, history):
         full_response += token
